@@ -2,217 +2,122 @@ sortinfoTest0();
 
 
 function sortinfoTest0()
-% test that sortinfo gives the same inds, adjs and info as the old
-% sortinfo on a perforated disk (outer circle plus many small holes, so
-% one closed component per hole)
-%
-% sortinfo_old, defined below, is the older version of sortinfo (before
-% the fix), kept here so that the new sortinfo can be compared to it
-%
-% to time the old and new sortinfo, run this test with larger values of l
-% (e.g. ls = 10:10:60) and put tic/toc around the two sortinfo calls
 
-ls = 10:10:30;
+%SORTINFOTEST
+%
+% Tests sortinfo directly on chunkers made of closed components. For
+% [inds,adjs,info] = sortinfo(chnkr) it checks
+%
+%   - inds is a permutation of 1:nch, info.nchs adds up to nch, ier = 0
+%   - adjs has the sorted form: a component made of the sorted chunks
+%     i0:i1 has adjs(:,i0:i1) = [circshift(i0:i1,1); circshift(i0:i1,-1)]
+%   - adjs is consistent with the input chunker: sorted chunk i is input
+%     chunk inds(i), and its neighbours in adjs are its neighbours in
+%     chnkr.adj, renumbered by inds
+%
+% on
+%
+%   1. a disk with many small holes (one closed component per hole, more
+%      than 1000 components for l = 20)
+%   2. the same chunkers with the chunks randomly permuted, so that they
+%      are not presorted (merge outputs a sorted chunker)
+%   3. a circle with two holes of different sizes, randomly permuted
+
+iseed = 8675309;
+rng(iseed);
+
+% 1. and 2. disk with many holes, as built and randomly permuted
+
+ls = [10 20];
 
 for j = 1:length(ls)
 
     [chnkr, nholes] = get_chunker(ls(j));
+    ncomp = nholes + 1;
 
-    [inds1, adjs1, info1] = sortinfo_old(chnkr);
-    [inds2, adjs2, info2] = sortinfo(chnkr);
+    check_sortinfo(chnkr, ncomp);
 
-    % checks the correctness of the code
-
-    assert(isequal(inds1, inds2) && isequal(adjs1, adjs2) && isequal(info1, info2));
-    assert(info2.ier == 0 && info2.ncomp == nholes + 1);
+    chnkrp = permute_chunks(chnkr, randperm(chnkr.nch));
+    check_sortinfo(chnkrp, ncomp);
 
 end
 
+% 3. circle with 9 chunks and two holes with 4 and 6 chunks, randomly
+% permuted
+
+circfun = @(t) [cos(t(:).');sin(t(:).')];
+
+chnkr1 = chunkerfuncuni(circfun, 9);
+
+chnkr2 = 0.25*chunkerfuncuni(circfun, 4);
+chnkr2 = chnkr2.reverse();
+chnkr2 = [-0.45,0.0] + chnkr2;
+
+chnkr3 = 0.25*chunkerfuncuni(circfun, 6);
+chnkr3 = chnkr3.reverse();
+chnkr3 = [0.45,0.0] + chnkr3;
+
+chnkr = merge([chnkr1, chnkr2, chnkr3]);
+chnkrp = permute_chunks(chnkr, randperm(chnkr.nch));
+
+check_sortinfo(chnkrp, 3);
+
+end
+
+%%
+
+function check_sortinfo(chnkr, ncomp)
+% check the output of sortinfo on chnkr, which has ncomp closed components
+
+nch = chnkr.nch;
+[inds, adjs, info] = sortinfo(chnkr);
+
+assert(info.ier == 0);
+assert(info.ncomp == ncomp);
+assert(isequal(sort(inds(:)), (1:nch).'));
+
+% 1. adjs has the sorted form: component icomp is the sorted chunks ii,
+% and adjs(:,ii) = [circshift(ii,1); circshift(ii,-1)]
+
+adjs_expected = zeros(2,nch);
+i1 = 0;
+for icomp = 1:info.ncomp
+    ii = i1 + (1:info.nchs(icomp));
+    adjs_expected(:,ii) = [circshift(ii,1); circshift(ii,-1)];
+    i1 = ii(end);
+end
+assert(isequal(adjs, adjs_expected));
+
+% 2. adjs is consistent with the input chunker: sorted chunk i is input
+% chunk inds(i), so the input neighbours of inds(i) are inds(adjs(:,i))
+
+assert(isequal(chnkr.adj(:,inds), inds(adjs)));
+
 end
 
 
-%% Old Sortinfo
-
-function [inds,adjs,info] = sortinfo_old(chnkr)
-% SORTINFO computes a permutation of the chunk order in chnkr so that 
-% adjacent chunks are consecutive. checks adjacency vector for errors.
-% Provides diagnostics re: number of distinct curves in chunker,
-% number of chunks per component, whether or not components are closed,
-% and if there is an error in the adjacency info. Does not actually perform
-% sort of the chunker
-%
-% Syntax: [inds,adjs,info] = sortinfo(chnkr)
-%
-% Input: 
-%   chnkr - chunker object
-%
-% Output:
-%   inds - indices which sort the chunks in chnkr so that adjacent chunks
-%           are consecutive
-%   adjs - sorted adjacency info (handles left and right ends, etc)
-%   info - adjacency info structure
-%       info.ncomp - number of curve components detected
-%       info.nchs - number of chunks on each component
-%       info.ifclosed - whether/or not each detected component is closed
-%       info.ier - error flag
-%           ier = 1, bad adj info, different number of left and right ends
-%           ier = 2, bad adj info, missed/doubled chunks found
-%
-% Examples:
-%   [inds,info] = sortinfo(chnkr)
-%   [~,info] = sortinfo(chnkr)
-%   inds = sortinfo(chnkr)
-%
-% see also SORT
-
-% author: Travis Askham (askhamwhat@gmail.com)
+function chnkr = permute_chunks(chnkr, p)
+% reorder the chunks of chnkr: new chunk i is old chunk p(i)
 
 nch = chnkr.nch;
 
-ncompmax = nch;
+pinv = zeros(1,nch);
+pinv(p) = 1:nch;
 
-ier = 0;
+adj = chnkr.adj(:,p);
+adj(adj > 0) = pinv(adj(adj > 0));
 
-adj2 = chnkr.adj(2,:);
-adj1 = chnkr.adj(1,:);
+chnkr.r = chnkr.r(:,:,p);
+chnkr.d = chnkr.d(:,:,p);
+chnkr.d2 = chnkr.d2(:,:,p);
+chnkr.n = chnkr.n(:,:,p);
+chnkr.wts = chnkr.wts(:,p);
+chnkr.adj = adj;
 
-ilefts = find(adj1 < 1);
-irights = find(adj2 < 1);
-
-if length(ilefts) ~= length(irights)
-    % number of left and right ends is incompatible
-    ier = 1;
-    info = [];
-    info.ier = ier;
-    info.ncomp = 0;
-    info.nchs = [];
-    info.ifclosed = [];
-    inds = 1:nch;
-    adjs = chnkr.adj;
-    return;
-end
-
-ifclosed=true(ncompmax,1);
-
-% initialize
-
-inds = -ones(nch,1);
-ihit = false(nch,1);
-nchs = zeros(ncompmax,1);
-comp = 0;
-
-adjs = [nch, 1:(nch-1);2:nch, 1];
-
-ifclosed(1:length(ilefts)) = false;
-
-
-% do components starting at vertices first
-% attempt being contiguous (though that's impossible for some geometries)
-
-ileftneg = find(adj1 < 0);
-inext = 1;
-
-for i = 1:length(ileftneg)
-    comp = comp+1;
-    icurrent = ileftneg(i);
-    adjs(1,inext) = adj1(1,icurrent); %should always be negative here
-    for ii = inext:nch
-        inds(ii) = icurrent;
-        ihit(icurrent) = true;
-        itemp = adj2(icurrent);
-        if (itemp == 0)
-            nchs(comp) = ii+1-inext;
-            inext = ii+1;
-            adjs(2,ii) = 0;
-            break;
-        elseif (itemp < 0)
-            % vertex
-            nchs(comp) = ii+1-inext;
-            inext = ii+1;
-            adjs(2,ii) = itemp;
-            % see if there's a component coming out of this 
-            % vertex. if it exists, swap it to front
-            iii = find(adj1(ileftneg(i+1:end)) == itemp,1,'first');
-            if ~isempty(iii)
-                iiitemp = ileftneg(i+iii);
-                ileftneg(i+iii) = ileftneg(i+1);
-                ileftneg(i+1) = iiitemp;
-            end
-            break;
-        else
-            icurrent = itemp;
-        end
-    end
-end
-
-ileftzero = find(adj1 == 0);
-% then do components starting from a free edge
-for i = 1:length(ileftzero)
-    comp = comp+1;
-    icurrent = ileftzero(i);
-    adjs(1,inext) = adj1(icurrent); %should always be zero here
-    for ii = inext:nch
-        inds(ii) = icurrent;
-        ihit(icurrent) = true;
-        itemp = adj2(icurrent);
-        if (itemp == 0)
-            nchs(comp) = ii+1-inext;
-            inext = ii+1;
-            adjs(2,ii) = 0;
-            break;
-        elseif (itemp < 0)
-            % vertex
-            nchs(comp) = ii+1-inext;
-            inext = ii+1;
-            adjs(2,ii) = itemp;
-        else
-            icurrent = itemp;
-        end
-    end
-end
-
-% do remaining, closed components 
-
-for i = 1:ncompmax
-    if inext > nch
-        break;
-    end
-    comp = comp+1;
-    icurrent = find(~ihit, 1, 'first');
-    istart = icurrent;
-    for ii = inext:nch
-        inds(ii) = icurrent;
-        ihit(icurrent) = true;
-        itemp = adj2(icurrent);   
-        if (itemp == istart)
-            adjs(2,ii) = inext;
-            adjs(1,inext) = ii;
-            nchs(comp) = ii+1-inext;
-            inext = ii+1;
-            break;
-        else
-            icurrent = itemp;
-        end
-    end
-end
-
-ifclosed = ifclosed(1:comp);
-nchs = nchs(1:comp);
-
-if any(inds < 1) || length(unique(inds)) ~= length(inds)
-    % sorting inds are bad
-    ier = 2;
-end
-
-info.ifclosed = ifclosed;
-info.nchs = nchs;
-info.ncomp = comp;
-info.ier = ier;
 end
 
 
-%% Definition of geometry
-
+%%
 
 function [chnkr, nholes] = get_chunker(j)
 rad = 1; ctr = [0.0;0.0];
@@ -288,3 +193,4 @@ end
 % outer circle first, then all the holes
 chnkr = merge([chnkr1; blocks], pref);
 end
+
