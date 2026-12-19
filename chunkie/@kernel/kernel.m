@@ -20,7 +20,10 @@ classdef kernel
 %                                                   'dtrac', 'dgrad'
 %                                                   'cvel', 'cpres',
 %                                                   'ctrac', 'cgrad'
-%      'oscillatory stokes' ('ostokes', 'ostok', 'os') 's', 'd', 'c'
+%      'oscillatory stokes' ('ostokes', 'ostok', 'os') 'svel', 'spres', 'strac',
+%                                                   'dvel', 'dpres', 'dtrac',
+%                                                   'cvel', 'cpres', 'ctrac',
+%                                                   'src', 'srcpres', 'srctrac'
 %      'zeros'       ('zero','z') 
 %      'ones'        ('one','o')  optional size M, N
 %      'axis sym helmholtz'                         's' 'd' 'sp' 'c'
